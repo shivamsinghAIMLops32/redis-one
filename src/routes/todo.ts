@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import {z} from "zod";
+import { z } from "zod";
+import redisClient from "../lib/redis-client";
 
 const todoSchema = z.object({
   title: z.string(),
@@ -19,16 +20,36 @@ const fakeTodos: Todo[] = [
 ];
 export const todoRouter = new Hono()
 
-.get("/", async (c) => {
-  return c.json({ "todos": fakeTodos });
-})
+  .get("/", async (c) => {
+    try {
+      let reqTime = 0;
+      const reqTimeFromRedis = await redisClient.get("reqTime");
+      if (reqTimeFromRedis) {
+        return c.json({ todos: fakeTodos, reqTime: Number(reqTimeFromRedis) });
+      }
 
-.post("/", async (c) => {
+      for (let i = 0; i < 10000000000; i++) {
+        reqTime += i;
+      }
+      await redisClient.set("reqTime", reqTime.toString(),{
+        EX:100
+      });
+      return c.json({ todos: fakeTodos, reqTime });
+    } catch (err) {
+      return c.json({ error: "Internal Server Error" }, 500);
+    }
+  })
+
+  .post("/", async (c) => {
     const data = await c.req.json();
     const parsedData = todoSchema.parse(data);
-    if(!parsedData){
-        return c.json({ error: "Invalid data" }, 400);
+    if (!parsedData) {
+      return c.json({ error: "Invalid data" }, 400);
     }
-    fakeTodos.push({ id: fakeTodos.length + 1, title: parsedData.title, completed: parsedData.completed });
-  return c.json({ message: "Create a new todo" });
-})
+    fakeTodos.push({
+      id: fakeTodos.length + 1,
+      title: parsedData.title,
+      completed: parsedData.completed,
+    });
+    return c.json({ message: "Create a new todo" });
+  });
